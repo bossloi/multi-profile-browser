@@ -1,7 +1,7 @@
-import { randomUUID, randomBytes } from 'node:crypto'
+import { randomInt, randomUUID, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import initSqlJs, { type Database } from 'sql.js'
-import type { AppSettings, Profile, ProfileInput, ProxyConfig } from '../shared/types'
+import { DEFAULT_FINGERPRINT, DEFAULT_IDENTITY, type AppSettings, type IdentitySettings, type Profile, type ProfileInput, type ProxyConfig } from '../shared/types'
 import type { SecretCipher } from './cipher'
 
 const SCHEMA = `
@@ -36,6 +36,7 @@ export class Store {
     const SQL = await initSqlJs(wasmPath ? { locateFile: () => wasmPath } : undefined)
     const db = file && existsSync(file) ? new SQL.Database(readFileSync(file)) : new SQL.Database()
     db.run(SCHEMA)
+    migrate(db)
     return new Store(db, file, cipher)
   }
 
@@ -59,6 +60,14 @@ export class Store {
     return p
   }
 
+  private decodeIdentity(id: string, json: string): IdentitySettings {
+    const raw = JSON.parse(json || '{}') as ProfileInput['identity'] & object
+    const identity = normalizeIdentity(raw)
+    // Profiles from before seeds existed get one, saved so it stays stable.
+    if (!raw.seed) this.db.run('UPDATE profiles SET identity_json=? WHERE id=?', [JSON.stringify(identity), id])
+    return identity
+  }
+
   private rowToProfile(r: Record<string, unknown>): Profile {
     return {
       id: r.id as string,
@@ -67,6 +76,7 @@ export class Store {
       notes: r.notes as string,
       startUrl: r.start_url as string,
       proxy: this.decodeProxy(r.proxy_json as string),
+      identity: this.decodeIdentity(r.id as string, r.identity_json as string),
       createdAt: r.created_at as number,
       updatedAt: r.updated_at as number,
       lastOpenedAt: (r.last_opened_at as number | null) ?? null
@@ -94,9 +104,19 @@ export class Store {
     const now = Date.now()
     const id = randomUUID()
     this.db.run(
-      `INSERT INTO profiles (id, name, group_name, notes, start_url, proxy_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, name, input.group ?? '', input.notes ?? '', input.startUrl ?? '', this.encodeProxy(input.proxy), now, now]
+      `INSERT INTO profiles (id, name, group_name, notes, start_url, proxy_json, identity_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        name,
+        input.group ?? '',
+        input.notes ?? '',
+        input.startUrl ?? '',
+        this.encodeProxy(input.proxy),
+        JSON.stringify(normalizeIdentity(input.identity)),
+        now,
+        now
+      ]
     )
     this.persist()
     return this.getProfile(id)!
@@ -111,8 +131,23 @@ export class Store {
     const next = { ...cur, ...patch, proxy }
     if (!next.name?.trim()) throw new Error('Tên profile không được để trống')
     this.db.run(
-      `UPDATE profiles SET name=?, group_name=?, notes=?, start_url=?, proxy_json=?, updated_at=? WHERE id=?`,
-      [next.name.trim(), next.group ?? '', next.notes ?? '', next.startUrl ?? '', this.encodeProxy(next.proxy), Date.now(), id]
+      `UPDATE profiles SET name=?, group_name=?, notes=?, start_url=?, proxy_json=?, identity_json=?, updated_at=? WHERE id=?`,
+      [
+        next.name.trim(),
+        next.group ?? '',
+        next.notes ?? '',
+        next.startUrl ?? '',
+        this.encodeProxy(next.proxy),
+        JSON.stringify(
+          normalizeIdentity({
+            ...cur.identity,
+            ...patch.identity,
+            fingerprint: { ...cur.identity.fingerprint, ...patch.identity?.fingerprint }
+          })
+        ),
+        Date.now(),
+        id
+      ]
     )
     this.persist()
     return this.getProfile(id)!
@@ -170,6 +205,37 @@ export class Store {
     if (patch.apiKey !== undefined) this.setSetting('apiKey', patch.apiKey)
     this.persist()
     return this.getSettings()
+  }
+}
+
+function migrate(db: Database): void {
+  const cols = db.exec('PRAGMA table_info(profiles)')[0]?.values.map((r) => r[1]) ?? []
+  if (!cols.includes('identity_json')) db.run(`ALTER TABLE profiles ADD COLUMN identity_json TEXT NOT NULL DEFAULT '{}'`)
+}
+
+const LANG_RE = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/
+
+export function normalizeIdentity(i: ProfileInput['identity'] | undefined): IdentitySettings {
+  const out = { ...DEFAULT_IDENTITY, ...i }
+  if (!['auto', 'system'].includes(out.timezone)) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: out.timezone })
+    } catch {
+      throw new Error('Múi giờ không hợp lệ: ' + out.timezone)
+    }
+  }
+  if (!['auto', 'system'].includes(out.language) && !LANG_RE.test(out.language)) {
+    throw new Error('Mã ngôn ngữ không hợp lệ: ' + out.language)
+  }
+  if (!['auto', 'system', 'block'].includes(out.geolocation)) throw new Error('Tùy chọn vị trí không hợp lệ')
+  const fp = { ...DEFAULT_FINGERPRINT, ...i?.fingerprint }
+  const seed = Number.isInteger(out.seed) && out.seed > 0 ? out.seed : randomInt(1, 2 ** 31)
+  return {
+    timezone: out.timezone,
+    language: out.language,
+    geolocation: out.geolocation,
+    fingerprint: { canvas: !!fp.canvas, webgl: !!fp.webgl, audio: !!fp.audio, hardware: !!fp.hardware },
+    seed
   }
 }
 

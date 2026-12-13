@@ -9,9 +9,12 @@
 - **Lưu trữ mã hóa:** danh sách profile nằm trong SQLite (`sql.js`, không cần build native). Mật khẩu proxy được mã hóa bằng Electron `safeStorage` (Windows DPAPI / macOS Keychain).
 - **Xuất/nhập phiên đăng nhập:** xuất cookie của profile ra tệp `.mpbsession` mã hóa AES-256-GCM (khóa sinh từ mật khẩu bằng scrypt), nhập lại vào profile khác hoặc máy khác.
 - **API REST cục bộ + CDP:** `http://127.0.0.1:35400`, xác thực bằng API key (xem trong Cài đặt). Mở profile trả về `wsEndpoint` để `chromium.connectOverCDP()`.
-- Nhóm, ghi chú, trang mở đầu, tìm kiếm, nhân bản profile.
+- **Nhận dạng khớp proxy:** múi giờ, ngôn ngữ (cả `navigator.language`, `Intl` và header `Accept-Language`) và vị trí GPS tự đặt theo IP ra ngoài của proxy (tra qua ipwho.is / ipinfo.io, đi qua chính proxy đó). Có thể chọn cố định hoặc theo máy. Nếu không tra được vị trí thì chặn GPS và báo cảnh báo.
+- **Bảo vệ vân tay theo profile:** nhiễu nhỏ cho Canvas, WebGL `readPixels` và Audio, ẩn tên GPU thật, số nhân CPU/RAM báo ra giá trị phổ biến. Nhiễu sinh từ "hạt giống" riêng của từng profile: ổn định trong profile, khác giữa các profile. Có thể bật/tắt từng mục và tạo vân tay mới.
+- Các thiết lập trên áp dụng qua CDP cho mọi tab, iframe và worker trước khi script của trang chạy.
+- Nhóm, ghi chú, trang mở đầu, tìm kiếm, nhân bản profile (bản sao có vân tay riêng).
 
-Ngoài phạm vi: giả mạo vân tay trình duyệt (canvas/WebGL noise, giả phần cứng) hay các kỹ thuật qua mặt hệ thống chống gian lận. Đồng bộ nhóm, chia sẻ profile, automation không cần code để giai đoạn 2.
+Giới hạn: lớp bảo vệ vân tay tương tự Brave, không che giấu việc API đã bị chỉnh sửa, nên các hệ thống chống gian lận mạnh vẫn có thể nhận ra. Không có kỹ thuật nhắm riêng vào Cloudflare/Akamai hay giải CAPTCHA. Đồng bộ nhóm, chia sẻ profile, automation không cần code để giai đoạn 2.
 
 ## Chạy thử
 
@@ -61,6 +64,9 @@ src/main/         tiến trình chính Electron
   browserManager.ts mở/đóng Chromium cho từng profile, cổng CDP
   proxyForwarder.ts proxy chuyển tiếp cục bộ (HTTP/SOCKS5 có xác thực)
   sessionVault.ts   xuất/nhập cookie mã hóa
+  identity.ts       múi giờ/ngôn ngữ/vị trí theo proxy, áp dụng qua CDP
+  fingerprintScript.ts  script bảo vệ vân tay chèn vào trang
+  geo.ts            tra vị trí IP qua proxy
   api.ts            API REST (Hono)
 src/preload/      cầu nối IPC an toàn (contextIsolation)
 src/renderer/     giao diện React + Ant Design

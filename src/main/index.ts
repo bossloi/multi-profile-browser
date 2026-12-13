@@ -71,7 +71,8 @@ function registerIpc(): void {
   })
   ipcMain.handle('profiles:duplicate', (_e, id: string) => {
     const p = getProfile(id)
-    return store.createProfile({ ...p, name: p.name + ' (bản sao)' })
+    // A copy gets its own fingerprint seed so the two profiles do not match.
+    return store.createProfile({ ...p, name: p.name + ' (bản sao)', identity: { ...p.identity, seed: 0 } })
   })
   ipcMain.handle('browser:start', async (_e, id: string) => {
     const info = await browsers.start(getProfile(id))

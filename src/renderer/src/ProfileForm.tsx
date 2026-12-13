@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { App as AntApp, AutoComplete, Button, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Typography } from 'antd'
-import type { Profile, ProfileInput, ProxyConfig } from '../../shared/types'
+import { App as AntApp, AutoComplete, Button, Checkbox, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Typography } from 'antd'
+import { DEFAULT_IDENTITY, type IdentitySettings, type Profile, type ProfileInput, type ProxyConfig } from '../../shared/types'
 import { cleanError } from './util'
 
 interface Props {
@@ -21,7 +21,20 @@ interface FormValues {
   proxyUser?: string
   proxyPass?: string
   proxyPaste?: string
+  timezone: string
+  language: string
+  geolocation: IdentitySettings['geolocation']
+  fpCanvas: boolean
+  fpWebgl: boolean
+  fpAudio: boolean
+  fpHardware: boolean
 }
+
+const TIMEZONES: string[] = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
+const LANGUAGES = [
+  'vi-VN', 'en-US', 'en-GB', 'en-AU', 'en-CA', 'en-SG', 'ja-JP', 'ko-KR', 'zh-CN', 'zh-TW', 'th-TH', 'id-ID',
+  'ms-MY', 'fr-FR', 'de-DE', 'es-ES', 'es-MX', 'pt-BR', 'it-IT', 'nl-NL', 'pl-PL', 'ru-RU', 'tr-TR'
+]
 
 function toProxy(v: FormValues): ProxyConfig {
   if (v.proxyType === 'none') return { type: 'none' }
@@ -65,12 +78,28 @@ export default function ProfileForm({ profile, groups, onClose, onSaved }: Props
     proxyHost: profile?.proxy.host,
     proxyPort: profile?.proxy.port,
     proxyUser: profile?.proxy.username,
-    proxyPass: profile?.proxy.password
+    proxyPass: profile?.proxy.password,
+    timezone: (profile?.identity ?? DEFAULT_IDENTITY).timezone,
+    language: (profile?.identity ?? DEFAULT_IDENTITY).language,
+    geolocation: (profile?.identity ?? DEFAULT_IDENTITY).geolocation,
+    fpCanvas: (profile?.identity ?? DEFAULT_IDENTITY).fingerprint.canvas,
+    fpWebgl: (profile?.identity ?? DEFAULT_IDENTITY).fingerprint.webgl,
+    fpAudio: (profile?.identity ?? DEFAULT_IDENTITY).fingerprint.audio,
+    fpHardware: (profile?.identity ?? DEFAULT_IDENTITY).fingerprint.hardware
   }
+  const [newSeed, setNewSeed] = useState(false)
 
   const save = async () => {
     const v = await form.validateFields()
-    const input: ProfileInput = { name: v.name, group: v.group ?? '', notes: v.notes ?? '', startUrl: v.startUrl ?? '', proxy: toProxy(v) }
+    const input: ProfileInput = { name: v.name, group: v.group ?? '', notes: v.notes ?? '', startUrl: v.startUrl ?? '', proxy: toProxy(v),
+      identity: {
+        timezone: v.timezone,
+        language: v.language,
+        geolocation: v.geolocation,
+        fingerprint: { canvas: v.fpCanvas, webgl: v.fpWebgl, audio: v.fpAudio, hardware: v.fpHardware },
+        ...(newSeed ? { seed: 0 } : {})
+      }
+    }
     setSaving(true)
     try {
       if (profile) await window.mpb.updateProfile(profile.id, input)
@@ -89,7 +118,11 @@ export default function ProfileForm({ profile, groups, onClose, onSaved }: Props
     setTestResult('')
     try {
       const r = await window.mpb.testProxy(toProxy(form.getFieldsValue()))
-      setTestResult(r.ok ? `✔ IP ra ngoài: ${r.ip} (${r.ms} ms)` : `✘ Lỗi: ${r.error}`)
+      setTestResult(
+        r.ok
+          ? `✔ IP ${r.ip}${r.city || r.country ? ` · ${[r.city, r.country].filter(Boolean).join(', ')}` : ''}${r.timezone ? ` · ${r.timezone}` : ''} (${r.ms} ms)`
+          : `✘ Lỗi: ${r.error}`
+      )
     } finally {
       setTesting(false)
     }
@@ -187,6 +220,71 @@ export default function ProfileForm({ profile, groups, onClose, onSaved }: Props
               <Typography.Text>{testResult}</Typography.Text>
             </Space>
           </>
+        )}
+
+        <Typography.Title level={5} style={{ marginTop: 16 }}>
+          Nhận dạng (chống phát hiện)
+        </Typography.Title>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: -4 }}>
+          "Theo IP proxy" tự đặt múi giờ, ngôn ngữ và vị trí khớp với nơi đặt proxy để profile không lộ sự lệch giữa IP và cấu hình máy.
+        </Typography.Paragraph>
+        <Row gutter={12}>
+          <Col span={9}>
+            <Form.Item name="timezone" label="Múi giờ">
+              <Select
+                showSearch
+                options={[
+                  { value: 'auto', label: 'Theo IP proxy' },
+                  { value: 'system', label: 'Theo máy' },
+                  ...TIMEZONES.map((t) => ({ value: t, label: t }))
+                ]}
+              />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item name="language" label="Ngôn ngữ">
+              <Select
+                showSearch
+                options={[
+                  { value: 'auto', label: 'Theo IP proxy' },
+                  { value: 'system', label: 'Theo máy' },
+                  ...LANGUAGES.map((l) => ({ value: l, label: l }))
+                ]}
+              />
+            </Form.Item>
+          </Col>
+          <Col span={7}>
+            <Form.Item name="geolocation" label="Vị trí (GPS)">
+              <Select
+                options={[
+                  { value: 'auto', label: 'Theo IP proxy' },
+                  { value: 'block', label: 'Chặn' },
+                  { value: 'system', label: 'Theo máy' }
+                ]}
+              />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Form.Item label="Bảo vệ vân tay" style={{ marginBottom: 8 }} tooltip="Thêm nhiễu nhỏ, cố định theo profile, để các profile trên cùng máy không có cùng vân tay">
+          <Space wrap>
+            <Form.Item name="fpCanvas" valuePropName="checked" noStyle>
+              <Checkbox>Canvas</Checkbox>
+            </Form.Item>
+            <Form.Item name="fpWebgl" valuePropName="checked" noStyle>
+              <Checkbox>WebGL (ẩn tên GPU)</Checkbox>
+            </Form.Item>
+            <Form.Item name="fpAudio" valuePropName="checked" noStyle>
+              <Checkbox>Audio</Checkbox>
+            </Form.Item>
+            <Form.Item name="fpHardware" valuePropName="checked" noStyle>
+              <Checkbox>CPU / RAM</Checkbox>
+            </Form.Item>
+          </Space>
+        </Form.Item>
+        {profile && (
+          <Checkbox checked={newSeed} onChange={(e) => setNewSeed(e.target.checked)}>
+            Tạo vân tay mới khi lưu
+          </Checkbox>
         )}
       </Form>
     </Modal>

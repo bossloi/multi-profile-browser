@@ -29,6 +29,29 @@ function formatTime(ts: number | null): string {
   return ts ? new Date(ts).toLocaleString('vi-VN') : '—'
 }
 
+function IdentityTip({ r }: { r: RunningInfo }) {
+  const i = r.identity
+  const geo = i.geolocation === 'block' ? 'chặn' : i.geolocation ? `${i.geolocation.latitude.toFixed(2)}, ${i.geolocation.longitude.toFixed(2)}` : 'theo máy'
+  return (
+    <div style={{ fontSize: 12 }}>
+      {i.exitIp && <div>IP ra ngoài: {i.exitIp}</div>}
+      <div>Múi giờ: {i.timezone ?? 'theo máy'}</div>
+      <div>Ngôn ngữ: {i.language ?? 'theo máy'}</div>
+      <div>Vị trí: {geo}</div>
+      <div>
+        Bảo vệ vân tay:{' '}
+        {i.fingerprint
+          ? [i.fingerprint.canvas && 'Canvas', i.fingerprint.webgl && 'WebGL', i.fingerprint.audio && 'Audio', i.fingerprint.hardware && 'CPU/RAM']
+              .filter(Boolean)
+              .join(', ')
+          : 'tắt'}
+      </div>
+      {i.warning && <div style={{ color: '#ffb4a9' }}>⚠ {i.warning}</div>}
+      <div style={{ opacity: 0.7, marginTop: 4, wordBreak: 'break-all' }}>CDP: {r.wsEndpoint}</div>
+    </div>
+  )
+}
+
 export default function App() {
   const { message, modal } = AntApp.useApp()
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -162,8 +185,8 @@ export default function App() {
               render: (_, p) => {
                 const r = runningMap.get(p.id)
                 return r ? (
-                  <Tooltip title={`CDP: ${r.wsEndpoint}`}>
-                    <Badge status="processing" text={`Đang mở · cổng ${r.debugPort}`} />
+                  <Tooltip title={<IdentityTip r={r} />}>
+                    <Badge status={r.identity.warning ? 'warning' : 'processing'} text={`Đang mở · cổng ${r.debugPort}`} />
                   </Tooltip>
                 ) : (
                   <Badge status="default" text="Đã đóng" />

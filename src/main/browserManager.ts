@@ -5,11 +5,14 @@ import net from 'node:net'
 import path from 'node:path'
 import type { Profile, RunningInfo } from '../shared/types'
 import { CdpClient } from './cdp'
+import { acceptLanguage, lookupGeo, type GeoLookup } from './geo'
+import { IdentityKeeper, needsEmulation, resolveIdentity } from './identity'
 import { ProxyForwarder } from './proxyForwarder'
 
 interface Running extends RunningInfo {
   proc: ChildProcess
   forwarder: ProxyForwarder | null
+  keeper: IdentityKeeper | null
   exited: Promise<void>
 }
 
@@ -30,7 +33,8 @@ export class BrowserManager extends EventEmitter {
 
   constructor(
     private profilesRoot: string,
-    private getBrowserPath: () => string
+    private getBrowserPath: () => string,
+    private geoLookup: GeoLookup = lookupGeo
   ) {
     super()
     mkdirSync(profilesRoot, { recursive: true })
@@ -88,18 +92,30 @@ export class BrowserManager extends EventEmitter {
     if (opts.headless) args.push('--headless=new')
     if (opts.args) args.push(...opts.args.filter(isAllowedArg))
 
+    // Match timezone / language / location to the proxy's exit IP.
+    const identity = await resolveIdentity(profile, this.geoLookup)
+    const emulate = needsEmulation(identity)
+    if (identity.language) args.push(`--lang=${identity.language}`, `--accept-lang=${acceptLanguage(identity.language)}`)
+
     const debugPort = await freePort()
     args.push(`--remote-debugging-port=${debugPort}`)
-    if (profile.startUrl) args.push(profile.startUrl)
+    // With overrides, load the start page only after they are in place.
+    if (profile.startUrl) args.push(emulate ? 'about:blank' : profile.startUrl)
 
     const proc = spawn(exe, args, { stdio: 'ignore', detached: false })
     const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
     const spawnError = new Promise<never>((_, reject) => proc.once('error', reject))
 
     let wsEndpoint: string
+    let keeper: IdentityKeeper | null = null
     try {
       wsEndpoint = await Promise.race([waitForDevTools(debugPort, 20000, exited), spawnError])
+      if (emulate) {
+        keeper = await IdentityKeeper.attach(wsEndpoint, identity)
+        if (profile.startUrl) await keeper.openStartPage(profile.startUrl)
+      }
     } catch (e) {
+      keeper?.close()
       proc.kill()
       await forwarder?.close()
       throw new Error('Không mở được trình duyệt: ' + (e as Error).message)
@@ -111,13 +127,16 @@ export class BrowserManager extends EventEmitter {
       debugPort,
       wsEndpoint,
       startedAt: Date.now(),
+      identity,
       proc,
       forwarder,
+      keeper,
       exited
     }
     this.running.set(profile.id, info)
     exited.then(async () => {
       this.running.delete(profile.id)
+      keeper?.close()
       await forwarder?.close()
       this.emit('changed', this.list())
     })
@@ -154,7 +173,9 @@ export class BrowserManager extends EventEmitter {
 }
 
 function publicInfo(r: Running): RunningInfo {
-  return { profileId: r.profileId, pid: r.pid, debugPort: r.debugPort, wsEndpoint: r.wsEndpoint, startedAt: r.startedAt }
+  const { profileId, pid, debugPort, wsEndpoint, startedAt } = r
+  const { fingerprintScript: _script, ...identity } = r.identity
+  return { profileId, pid, debugPort, wsEndpoint, startedAt, identity }
 }
 
 /** Switches that would break isolation or the app's control are refused. */
@@ -162,7 +183,7 @@ function isAllowedArg(a: string): boolean {
   return (
     typeof a === 'string' &&
     a.startsWith('--') &&
-    !/^--(user-data-dir|remote-debugging-|proxy-server|proxy-pac-url|headless)/.test(a)
+    !/^--(user-data-dir|remote-debugging-|proxy-server|proxy-pac-url|headless|lang|accept-lang)/.test(a)
   )
 }
 

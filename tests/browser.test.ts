@@ -34,7 +34,10 @@ d('BrowserManager (real Chromium)', () => {
     target = targetServer()
     targetPort = await listen(target)
     store = await Store.open(null, plainCipher)
-    mgr = new BrowserManager(path.join(dir, 'profiles'), () => exe!)
+    // No internet in CI sandboxes: location lookup fails fast and falls back.
+    mgr = new BrowserManager(path.join(dir, 'profiles'), () => exe!, async () => {
+      throw new Error('offline')
+    })
   })
   afterEach(() => mgr.stopAll())
   afterAll(async () => {
