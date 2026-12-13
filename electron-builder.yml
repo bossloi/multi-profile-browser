@@ -1,0 +1,23 @@
+appId: com.bossloi.multiprofilebrowser
+productName: Multi Profile Browser
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/sql.js/dist/*.wasm
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-Setup-${version}.${ext}
+mac:
+  target: [dmg]
+  category: public.app-category.productivity
+linux:
+  target: [AppImage]
